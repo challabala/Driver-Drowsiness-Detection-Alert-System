@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Driver Drowsiness Detection</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <h1>Driver Drowsiness Detection System</h1>
+        <img id="videoFeed" src="{{ url_for('video') }}" width="700">
+        <p>If eyes remain closed for few seconds, alert will appear.</p>
+        <p class="status" id="statusText">Monitoring...</p>
+        <div class="controls">
+            <button id="startCameraBtn" class="btn" type="button">Start Camera</button>
+            <button id="stopCameraBtn" class="btn stop" type="button">Stop Camera</button>
+            <button id="enableSoundBtn" class="btn" type="button">Enable Alert Sound</button>
+        </div>
+    </div>
+    <audio id="alertAudio" preload="auto" loop>
+        <source src="{{ url_for('static', filename='freesound_community-alert-33762.mp3') }}" type="audio/mpeg">
+    </audio>
+    <script>
+        const statusText = document.getElementById("statusText");
+        const videoFeed = document.getElementById("videoFeed");
+        const startCameraBtn = document.getElementById("startCameraBtn");
+        const stopCameraBtn = document.getElementById("stopCameraBtn");
+        const alertAudio = document.getElementById("alertAudio");
+        const enableSoundBtn = document.getElementById("enableSoundBtn");
+        let soundEnabled = false;
+
+        function setWarningUi(active) {
+            document.body.classList.toggle("warning-active", active);
+        }
+
+        function setCameraButtons(isRunning) {
+            startCameraBtn.disabled = isRunning;
+            stopCameraBtn.disabled = !isRunning;
+        }
+
+        function setStatusText(isRunning, isAlerting) {
+            if (!isRunning) {
+                statusText.textContent = "Camera stopped";
+                return;
+            }
+            statusText.textContent = isAlerting ? "DROWSINESS ALERT ACTIVE" : "Monitoring...";
+        }
+
+        function attachVideoStream() {
+            videoFeed.src = "{{ url_for('video') }}?ts=" + Date.now();
+        }
+
+        function detachVideoStream() {
+            videoFeed.removeAttribute("src");
+        }
+
+        async function startAudioIfNeeded() {
+            if (!soundEnabled) return;
+            if (alertAudio.paused) {
+                try {
+                    await alertAudio.play();
+                } catch (error) {
+                    soundEnabled = false;
+                    statusText.textContent = "Click 'Enable Alert Sound' to allow audio";
+                }
+            }
+        }
+
+        function stopAudioIfNeeded() {
+            if (!alertAudio.paused) {
+                alertAudio.pause();
+                alertAudio.currentTime = 0;
+            }
+        }
+
+        enableSoundBtn.addEventListener("click", async () => {
+            soundEnabled = true;
+            try {
+                await alertAudio.play();
+                alertAudio.pause();
+                alertAudio.currentTime = 0;
+                statusText.textContent = "Alert sound enabled";
+                enableSoundBtn.textContent = "Sound Enabled";
+                enableSoundBtn.disabled = true;
+            } catch (error) {
+                soundEnabled = false;
+                statusText.textContent = "Audio permission blocked by browser";
+            }
+        });
+
+        startCameraBtn.addEventListener("click", async () => {
+            try {
+                const response = await fetch("{{ url_for('camera_start') }}", { method: "POST" });
+                const data = await response.json();
+                if (data.running) {
+                    attachVideoStream();
+                }
+            } catch (error) {
+                statusText.textContent = "Unable to start camera";
+            }
+            pollStatus();
+        });
+
+        stopCameraBtn.addEventListener("click", async () => {
+            try {
+                await fetch("{{ url_for('camera_stop') }}", { method: "POST" });
+            } catch (error) {
+                statusText.textContent = "Unable to stop camera";
+            }
+
+            detachVideoStream();
+            setWarningUi(false);
+            stopAudioIfNeeded();
+            pollStatus();
+        });
+
+        async function pollStatus() {
+            try {
+                const response = await fetch("{{ url_for('status') }}");
+                const data = await response.json();
+                const isRunning = Boolean(data.camera_running);
+                const isAlerting = Boolean(data.alert) && isRunning;
+
+                setCameraButtons(isRunning);
+                setWarningUi(isAlerting);
+                setStatusText(isRunning, isAlerting);
+                if (isAlerting) {
+                    await startAudioIfNeeded();
+                } else {
+                    stopAudioIfNeeded();
+                }
+            } catch (error) {
+                statusText.textContent = "Status connection error";
+                setCameraButtons(false);
+                setWarningUi(false);
+                stopAudioIfNeeded();
+            }
+        }
+
+        pollStatus();
+        setInterval(pollStatus, 300);
+    </script>
+</body>
+</html>
